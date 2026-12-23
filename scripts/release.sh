@@ -137,6 +137,9 @@ else
 	git tag "v$v"
 	git push -q origin main "v$v"
 fi
+# GitHub is where the release stands and nothing mirrors to it: without the
+# tag there, gh would make one on whatever commit GitHub's main is at.
+git push -q "https://github.com/$repo.git" main "v$v"
 # The release, then its assets. Separately, and the upload retried: on this
 # repository uploads.github.com has answered 404 to an asset on both releases
 # so far — the first release's, minutes after the repository was made, and
