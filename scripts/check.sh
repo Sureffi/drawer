@@ -135,6 +135,7 @@ stage "context" ./bin/drawer -context || true
 # the PATH; the files are still in the repo either way.
 if command -v claude >/dev/null 2>&1; then
   stage "plugin: validate" claude plugin validate . --strict || true
+  stage "plugin: validate, manifest" claude plugin validate .claude-plugin/plugin.json --strict || true
   stage "plugin: module laws" claude plugin test . || true
 else
   say "plugin: validate" "skipped (no claude)"

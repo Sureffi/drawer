@@ -1,0 +1,17 @@
+{
+  "name": "drawer",
+  "description": "drawer: graphs and mockups drawn in the reply.",
+  "owner": { "name": "Sureffi" },
+  "plugins": [
+    {
+      "name": "drawer",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/sureffi/drawer/releases/download/v0.10.0/drawer-plugin.zip",
+        "sha256": "b4c185bb091185518135df2e2f707406af64be5c0719675453af9f02116f9955"
+      },
+      "version": "0.10.0",
+      "description": "A ```dot or ```svg fence in a reply is drawn in place, as the reply streams. Graphviz and resvg compiled in; nothing else running."
+    }
+  ]
+}

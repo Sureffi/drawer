@@ -3,20 +3,21 @@
 #
 # Four binaries, each carrying at link time the version it was built as, a
 # checksums file, and the plugin zipped with all four inside: what a
-# stranger's `/plugin install drawer@cyberware` downloads, sha256 checked,
+# stranger's `/plugin install drawer@drawer` downloads, sha256 checked,
 # with no Go, no build and nothing on their machine. `drawer -version` then
 # names what they have. The pins for the bare binaries go into
 # scripts/drawer, so a checkout that arrived by git — an organisation
 # pushing the plugin can only point at git — downloads the same binary the
 # zip would have carried and checks it against the same sum.
 #
-# The marketplace is the shelf's, Sureffi/cyberware.sh, not this repo's.
-# The last thing printed is drawer's entry for it, the zip's url and sha256
-# in it; the release reaches an install when the shelf lands that entry.
+# This repo is its own marketplace: .claude-plugin/marketplace.json names the
+# zip by url and sha256, and the release reaches an install when main carries
+# it. The last thing printed is the same entry for the house's own shelf,
+# Sureffi/cyberware.sh, which is private.
 #
 # Order matters and is the reason this is a script: the binaries' sums go
 # into the wrapper, the wrapper goes into the zip, the zip's sum goes into
-# the shelf entry, and the commit carries the wrapper and the manifest.
+# the marketplace, and the commit carries the wrapper and both manifests.
 #
 #   scripts/release.sh 0.2.0             # build, rewrite, commit, tag, push, release, entry
 #   DRAWER_RELEASE_DRY=1 scripts/release.sh 0.2.0   # build, rewrite, entry; no git, no gh
@@ -104,6 +105,12 @@ with zipfile.ZipFile("../drawer-plugin.zip", "w", zipfile.ZIP_DEFLATED, compress
 fi
 echo "zipped drawer-plugin.zip $(du -h dist/drawer-plugin.zip | cut -f1)"
 
+# The marketplace, pointed at the zip. It is not in the zip, so the sum holds.
+sed -i.bak -e "s|\"url\": \"[^\"]*\"|\"url\": \"$url/drawer-plugin.zip\"|" \
+	-e "s|\"sha256\": \"[^\"]*\"|\"sha256\": \"$(sha256 dist/drawer-plugin.zip)\"|" \
+	-e "s|\"version\": \"[^\"]*\"|\"version\": \"$v\"|" .claude-plugin/marketplace.json
+rm -f .claude-plugin/marketplace.json.bak
+
 # The shelf entry: drawer in Sureffi/cyberware.sh's marketplace, pointed at
 # the zip. Printed last, for the shelf to land.
 entry=$(cat <<JSON
@@ -122,7 +129,7 @@ JSON
 shelf() { printf 'the shelf entry, for Sureffi/cyberware.sh .claude-plugin/marketplace.json:\n%s\n' "$entry"; }
 
 if [ -n "$dry" ]; then
-	echo "dry: dist/ built; scripts/drawer and plugin.json rewritten; no git, no gh"
+	echo "dry: dist/ built; scripts/drawer, plugin.json and marketplace.json rewritten; no git, no gh"
 	shelf
 	exit 0
 fi
@@ -132,7 +139,7 @@ fi
 if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
 	echo "tag v$v exists; uploading to it"
 else
-	git add .claude-plugin/plugin.json scripts/drawer
+	git add .claude-plugin/plugin.json .claude-plugin/marketplace.json scripts/drawer
 	git commit -q -m "drawer: release v$v"
 	git tag "v$v"
 	git push -q origin main "v$v"
@@ -153,7 +160,7 @@ git push -q "https://github.com/$repo.git" main "v$v"
 # name was the one uploads.github.com refused, eight times out of eight on
 # v0.3.0, while one upload of it by hand went through at once.
 gh release view "v$v" >/dev/null 2>&1 || gh release create "v$v" --title "drawer v$v" \
-	--notes "\`/plugin marketplace add Sureffi/cyberware.sh\` then \`/plugin install drawer@cyberware\`. The zip is the plugin with every binary inside; the bare binaries are what a git checkout downloads, checked against checksums.txt."
+	--notes "\`/plugin marketplace add sureffi/drawer\` then \`/plugin install drawer@drawer\`. The zip is the plugin with every binary inside; the bare binaries are what a git checkout downloads, checked against checksums.txt."
 sweep() {
 	gh api "repos/$repo/releases/tags/v$v" --jq '.assets[] | select(.state != "uploaded") | .id' |
 		while read -r id; do gh api -X DELETE "repos/$repo/releases/assets/$id" >/dev/null; done

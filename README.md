@@ -22,8 +22,8 @@ A screen mocked up in the reply:
 
 ## install
 
-    /plugin marketplace add Sureffi/cyberware.sh
-    /plugin install drawer@cyberware
+    /plugin marketplace add sureffi/drawer
+    /plugin install drawer@drawer
 
 Then ask for a graph. Nothing else is installed: graphviz, resvg and the
 type are in the binary.
