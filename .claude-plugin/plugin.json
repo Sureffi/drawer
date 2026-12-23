@@ -1,6 +1,6 @@
 {
   "name": "drawer",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "A ```dot or ```svg fence in a reply is drawn in place, as the reply streams. Graphviz and resvg compiled in; nothing else running.",
   "author": { "name": "Sureffi", "email": "sureffi@proton.me" },
   "repository": "https://github.com/sureffi/drawer",
