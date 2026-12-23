@@ -17,13 +17,8 @@ import (
 	"github.com/sureffi/drawer/internal/theme"
 )
 
-// runPNG draws a DOT file the way the hook would (runFilePNG).
-func (r run) runPNG(ctx context.Context, dotPath, pngPath string, width int, geom term.Geom) int {
-	return r.runFilePNG(ctx, "dot", dotPath, pngPath, width, geom)
-}
-
-// runFilePNG draws a DOT or SVG file, as tag says, the way the
-// hook would for a terminal `width` cells wide with cells of `geom`
+// runFilePNG draws a DOT or SVG file, as tag says, the way a
+// reply would show it in a terminal `width` cells wide with cells of `geom`
 // pixels, and writes the picture to a file: a theme, or a picture, looked
 // at without a session. Nonzero when there is no picture, with the reason
 // on stderr.
@@ -60,75 +55,11 @@ func runVersion(w io.Writer) int {
 	return 0
 }
 
-// muxLine is the doctor's tmux fact: whether there is one, and whether
-// this pane lets a graphics escape past. It is the difference between a
-// picture that is missing and a picture that was dropped, which is the one
-// question a reader under tmux actually has. Read only — the doctor asks
-// what is, and the hook is what sets it.
-//
-// The pane is the innermost level's, the one claude is in. A tmux inside a
-// tmux says how many levels there are; the outer ones are read by Through,
-// and a closed one shows on the hook line.
-//
-// Where the value in force is not already all, the pane's own value is
-// read too, because that is the answer the hook would act on: a pane that
-// set itself anything but on is one drawer will not write to, and a line
-// saying it would is a line that is not true.
-//
-// Every string on this line that came from outside goes through
-// term.Printable first, the reason the tee's note does: the option's value
-// is whatever somebody set it to, and an error from a failed exec carries
-// the PATH entry it was looking in. Measured on the rig: a directory named
-// with an OSC title and a clear-screen put two ESC and a live BEL onto the
-// terminal of the reader who ran -doctor to find out what was wrong.
-func (r run) muxLine(ctx context.Context) string {
-	if r.mux == nil {
-		return "no"
-	}
-	yes := "yes"
-	if n := r.mux.Depth(); n > 1 {
-		yes = fmt.Sprintf("yes, %d levels", n)
-	}
-	if r.mux.Pane == "" {
-		// Nothing is asked and nothing is written: a pane nobody named is a
-		// pane this binary will not set an option on, so the answer is the
-		// same one the hook would reach without running tmux at all.
-		return yes + ", and neither TMUX_PANE nor claude's tty names a pane: nothing can be asked or set here" +
-			" — no picture can cross this wire"
-	}
-	pane := "pane " + r.mux.Pane
-	was, err := r.mux.Passthrough(ctx)
-	switch {
-	case err != nil && pixel.NoOption(err):
-		return yes + ": " + pane + ", a tmux before 3.3, with no allow-passthrough: it passes a picture unasked"
-	case err != nil:
-		// Not "unknown": a tmux that cannot be asked is a tmux that cannot
-		// be told either, and a picture down this wire is a picture gone.
-		return yes + ": " + pane + ", allow-passthrough could not be asked about: " +
-			term.Printable(err.Error()) + " — no picture can cross this wire"
-	case was == "all":
-		return yes + ": " + pane + ", allow-passthrough all"
-	}
-	own, err := r.mux.PaneOption(ctx)
-	switch {
-	case err != nil:
-		return yes + ": " + pane + ", allow-passthrough " + pixel.Quoted(was) +
-			", and this pane's own value could not be read: " + term.Printable(err.Error()) +
-			" — no picture can cross this wire"
-	case own != "" && own != "on":
-		return yes + ": " + pane + ", allow-passthrough " + own + ", set on the pane itself" +
-			": drawer leaves that alone, and a graph is a notice over its source"
-	default:
-		return yes + ": " + pane + ", allow-passthrough " + pixel.Quoted(was) +
-			": drawer sets it all (on, in a tmux with no all) for this pane, and this pane only, when it draws a picture"
-	}
-}
-
 // runDoctor is the -doctor door: what this binary sees, one fact per line.
-// Every answer is read out of the same run a hook is built from, so what it
-// prints is what a hook process would have decided — which is the point.
+// Every answer is read out of the same run a drawing is made from, so what it
+// prints is what the module would be answered — which is the point.
 // Nearly every question this tool gets asked is "why that drawing", and the
-// facts around the hook and module lines are the ones the answer is made
+// facts around the module line are the ones the answer is made
 // of.
 //
 // The window arrives as a call rather than being asked for inside: term.Size
@@ -149,7 +80,7 @@ func (r run) runDoctor(ctx context.Context, w io.Writer, probe func() (int, term
 // a line that only read the flags would name a theme this run may never
 // get.
 //
-// Run from a shell, the place is the shell's, where a hook's is claude's:
+// Run from a shell, the place is the shell's, where the module's is claude's:
 // the output line, the job and the forcing are read off the parent either
 // way.
 func (r run) doctor(ctx context.Context, w io.Writer, cols int, from term.WidthFrom) {
@@ -160,7 +91,7 @@ func (r run) doctor(ctx context.Context, w io.Writer, cols int, from term.WidthF
 	fmt.Fprintln(w, "drawer:", version)
 	fmt.Fprintln(w, "terminal:", name)
 	fmt.Fprintln(w, "output:", yesNo(r.at.tty, "the terminal", "not the terminal (a file or a pipe)"))
-	fmt.Fprintln(w, "tmux:", r.muxLine(ctx))
+	fmt.Fprintln(w, "tmux:", yesNo(r.at.tmux, "yes", "no"))
 	fmt.Fprintln(w, "screen:", yesNo(r.at.screen, "yes", "no"))
 	fmt.Fprintln(w, "mosh:", yesNo(r.at.mosh, "yes: it passes no picture", "no"))
 	fmt.Fprintln(w, "job:", yesNo(r.at.bg, "background (CLAUDE_CODE_SESSION_KIND=bg), watched from "+r.at.watch.String(), "foreground"))
@@ -172,7 +103,6 @@ func (r run) doctor(ctx context.Context, w io.Writer, cols int, from term.WidthF
 		fmt.Fprintf(w, "cell: unknown: the terminal did not say; a picture is cut for %dx%d\n",
 			pixel.AssumedCell.CellW, pixel.AssumedCell.CellH)
 	}
-	fmt.Fprintln(w, "hook:", r.hookLine(ctx))
 	fmt.Fprintln(w, "module:", r.moduleLine())
 	r.theme.get(ctx) // the answer is in the run afterwards, not in the value
 	switch {
@@ -186,45 +116,6 @@ func (r run) doctor(ctx context.Context, w io.Writer, cols int, from term.WidthF
 	default:
 		fmt.Fprintln(w, "theme: Claude Code's", theme.ClaudeName())
 	}
-	dir := stateDir()
-	writable := "writable"
-	if f, err := os.CreateTemp(dir, "doctor-*"); err != nil {
-		// Answered by writing one: the directory existing and the mode bits
-		// reading right are both things that have been true of a directory
-		// the hook could not use.
-		writable = "NOT writable"
-	} else {
-		f.Close()
-		os.Remove(f.Name())
-	}
-	fmt.Fprintf(w, "state: %s (%s)\n", dir, writable)
-	tee := r.tee
-	if tee == "" {
-		tee = "none"
-	}
-	fmt.Fprintln(w, "tee:", tee)
-}
-
-// hookLine is the doctor's line for the display hook: what it makes of a
-// fence here (hookForm), and why where that is not a picture. It is what
-// will be drawn, not what the terminal could show: a picture down a tmux
-// wire that is closed is a notice over the source, and the line says so.
-func (r run) hookLine(ctx context.Context) string {
-	switch f := r.hookForm(); {
-	case f == formPicture && !r.mux.Through(ctx):
-		return "picture, but the tmux wire is closed: a graph is a notice over its source"
-	case f == formPicture:
-		return "picture"
-	case f == formModule:
-		return "module: a background job with images forced, so the fence goes to the module as it arrived"
-	case f == formSource:
-		return "source: claude's output is not a terminal, so the fence stays as it arrived"
-	case r.at.mosh:
-		return "glyphs: mosh passes no picture"
-	case r.at.screen:
-		return "glyphs: drawer has no way for a picture through screen"
-	}
-	return "glyphs: " + unwatched(r.at.watch)
 }
 
 // moduleLine is the doctor's line for the hooks module's screens: what
@@ -241,18 +132,9 @@ func (r run) moduleLine() string {
 	case r.at.mosh:
 		return "glyphs: mosh passes no picture"
 	case r.at.forced:
-		return "glyphs: " + unwatched(r.at.watch)
+		return "glyphs: a window watching this job is behind tmux, screen or mosh, which no picture from it crosses"
 	}
 	return "glyphs: Claude Code draws no Image in a background job unless CLAUDE_CODE_FORCE_TERMINAL_IMAGES is set"
-}
-
-// unwatched says why a background job's fence is glyphs where a picture
-// could have gone: who is watching it.
-func unwatched(v term.View) string {
-	if v == term.ViewBehind {
-		return "a window watching this job is behind tmux, screen or mosh, which no picture from it crosses"
-	}
-	return "nobody is watching this job, and a picture drawn now is a blank box in any window that attaches"
 }
 
 // forceKey is Claude Code's variable that makes it draw an Image where it

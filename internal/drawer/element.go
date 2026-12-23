@@ -2,15 +2,10 @@
 // out as data, for a ui.render hook to hand Claude Code as its own
 // elements.
 //
-// The MessageDisplay hook is asked about one screen only: the live turn of
-// the session's main thread. A fork's view, a subagent's, a transcript
-// replayed by --resume and a background job reattached are drawn from the
-// transcript, and no display hook hears of any of them — measured on
-// Claude Code 2.1.283, where every one of them showed the fence as source.
-// A function hook on ui.render is asked about every assistant text block
-// on every one of those screens, and it answers with elements rather than
-// text: an Image is a picture Claude Code places, scrolls and clips itself,
-// and Text is glyphs in colour.
+// ui.render is asked about every fence and every assistant text block, on
+// every screen a reply is drawn on, and it answers with elements rather
+// than text: an Image is a picture Claude Code places, scrolls and clips
+// itself, and Text is glyphs in colour.
 //
 // So this door hands back one fence's drawing, as data, one JSON object on
 // stdout. The fence is a graph's unless -tag names svg, the language the
@@ -20,7 +15,7 @@
 //	{"kind":"text","lines":[[{"t":"╭──","c":"#d77757","d":true}, …], …]}
 //	{"kind":"none"}
 //
-// image is the picture, the same cut the display hook sends. text is one
+// image is the picture. text is one
 // of two things and nothing else: the box drawing behind the wall
 // (wall.go), or, with "notice":true, a notice over the source, which a
 // fence the reply never closed does not get: that one is a reply cut off,
@@ -37,12 +32,11 @@
 //
 // The hooks module runs this binary as a child of claude itself — measured
 // on 2.1.283, its parent's fd 0 and 1 are the session's tty — so the
-// window and the cell size are read exactly as the display hook reads
-// them. The width is not: the module hands over the columns ui.render
+// window and the cell size are read off it. The width is not: the module hands over the columns ui.render
 // reports, which are the columns of the screen being drawn, and a fork's
 // view is not always the size the main thread last saw. It hands over the
-// fence's indent besides, and the drawing is as wide as the display hook
-// would draw that fence: the body's width less the indent it stands in.
+// fence's indent besides, and the drawing is as wide as
+// that leaves: the body's width less the indent it stands in.
 //
 // The deadline is the process's own. A layout under way runs to its end
 // whatever the context says (layout.Door), and a large graph's runs for
@@ -112,7 +106,7 @@ const sourceMax = 1 << 20
 
 // runElement is the whole of the -element door: the source on stdin, one
 // element on stdout. cols is the screen's width in cells, as ui.render
-// reports it; zero or less reads the window, as the display hook does.
+// reports it; zero or less reads the window.
 // indent is the columns the fence stands in; less than zero is none. tag
 // is the fence's language: dot or svg.
 func (r run) runElement(ctx context.Context, tag string, cols, indent int) int {
@@ -125,7 +119,7 @@ func (r run) runElement(ctx context.Context, tag string, cols, indent int) int {
 	if cols <= 0 {
 		cols = probed
 	}
-	width := hookWidth(cols) - max(indent, 0)
+	width := bodyWidth(cols) - max(indent, 0)
 	if width <= 0 {
 		width = 100
 	}
@@ -158,15 +152,9 @@ func answerBy(ctx context.Context, draw, late func() element) element {
 }
 
 // outOfTime is the door's answer where the deadline overtakes the
-// drawing: the notice the display hook draws for the same deadline, over
-// the source.
+// drawing: the notice that says so, over the source.
 func outOfTime(src string, width int) element {
 	return textOf(noticeOver(notice.Reason(context.DeadlineExceeded), src, width), true)
-}
-
-// element draws one graph's fence for a render hook (elementOf).
-func (r run) element(ctx context.Context, src string, width int) element {
-	return r.elementOf(ctx, "dot", src, width)
 }
 
 // elementOf draws one fence for a render hook, width columns wide, in the
@@ -196,8 +184,7 @@ func textOf(rows []string, isNotice bool) element {
 	return element{Kind: "text", Lines: spansOf(rows), Notice: isNotice}
 }
 
-// elementForm is hookForm for a picture Claude Code draws rather than one
-// this binary sends: an Image, or the glyphs. An Image Claude Code will
+// elementForm is what a fence becomes here: an Image, or the glyphs. An Image Claude Code will
 // not draw is its alt, one dim line, and the graph is gone — so this is
 // Claude Code's own rule, read from the 2.1.283 binary, less one door:
 //
@@ -238,8 +225,8 @@ func (r run) elementForm() form {
 	return elementForm(r.at)
 }
 
-// image is the picture as an element: the same cut the display hook sends
-// down the tty, handed back as bytes for Claude Code to send.
+// image is the picture as an element: the cut
+// handed back as bytes for Claude Code to send.
 func (r run) image(ctx context.Context, tag, src string, width int) (element, error) {
 	b, p, err := r.cut(ctx, tag, src, width)
 	if err != nil {

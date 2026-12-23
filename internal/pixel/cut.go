@@ -10,9 +10,8 @@
 // whole picture in type of another size than the text around it.
 //
 // The ceilings are Claude Code's Image element's on 2.1.293, 1..255 cells
-// and 1..4096 pixels on either axis and a PNG of at most 2 MiB, so that the
-// one picture can go out through the hook's escape and through the
-// module's Image alike. What is left to refuse is a block under four
+// and 1..4096 pixels on either axis and a PNG of at most 2 MiB, which is what
+// the picture goes out through. What is left to refuse is a block under four
 // columns, a deadline already spent, and a source graphviz will not lay
 // out.
 
@@ -23,8 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
-	"strings"
 
 	"github.com/goccy/go-graphviz/cgraph"
 	"github.com/sureffi/drawer/internal/layout"
@@ -33,9 +30,7 @@ import (
 )
 
 // MaxRows and MaxCols bound a picture's block: Claude Code's Image takes
-// 1..255 cells on either axis. The placeholders alone could number 297, as
-// many as rowColumnDiacritics has marks; the smaller bound is the one both
-// routes carry. MaxRows is not grid.MaxRows: that is the box drawing's
+// 1..255 cells on either axis. MaxRows is not grid.MaxRows: that is the box drawing's
 // ceiling, where 120 rows of strokes is already a wall, and a picture taller
 // than this at its width is drawn smaller instead.
 const (
@@ -47,13 +42,9 @@ const (
 // Image refuses past it, read from the 2.1.293 binary: "source.png
 // declares WxH pixels; a side is 1 to 4096", and a refused Image is the
 // whole message's ui.render tree dropped for Claude Code's own drawing,
-// every fence in it as source (measured, claude plugin test). The
-// terminals hold more and refuse in silence: measured 2026-10-08 with
-// a=t,f=100,t=d, kitty 0.48.2 answered a 120x10001 PNG with "ENOMEM:PNG
-// image is too large" and ghostty 1.3.1 answered nothing, where 120x10000
-// was OK in both; the hook sends with q=2, so either is a block of empty
-// cells. The one picture both routes carry is held to the smaller: at most
-// 205 rows of a 20 px cell, 94 of a 44 px one.
+// every fence in it as source (measured, claude plugin test). kitty
+// 0.48.2 and ghostty 1.3.1 hold more, 10000 a side (measured 2026-10-08).
+// At most 205 rows of a 20 px cell, 94 of a 44 px one.
 const MaxSide = 4096
 
 // MaxPNG is the most a picture weighs, in bytes of PNG: Claude Code's Image
@@ -75,8 +66,7 @@ var AssumedCell = term.Geom{CellW: 9, CellH: 20}
 
 // Picture is one drawn picture: enough to draw it again at the same cut.
 // The orientation is part of the cut — empty as written, top-down where
-// the hook flipped it to fit the width — because the rows on screen are
-// the rows that layout gave, and a repaint has to lay it out the same way.
+// it was flipped to fit the width.
 // Geom is the cell it was cut for, AssumedCell where the terminal named
 // none, for the same reason: the type was set for that cell. Tag is the
 // fence's label where the picture is an svg's (svg.go), and empty for a
@@ -88,15 +78,6 @@ type Picture struct {
 	Geom    term.Geom      `json:"geom"`
 	Rankdir cgraph.RankDir `json:"rankdir,omitempty"`
 	Tag     string         `json:"tag,omitempty"`
-}
-
-// ID is the picture's image id: ImageID of its source and cut, and for
-// an svg of its label too, so the same text in two fences is two names.
-func (p Picture) ID() uint32 {
-	if p.Tag == "" {
-		return ImageID(p.Src, p.Cols, p.Rows)
-	}
-	return ImageID(p.Tag+"\x00"+p.Src, p.Cols, p.Rows)
 }
 
 // Cut is the picture for a block of cells: the cut — its columns up
@@ -245,87 +226,4 @@ func pixelZoom(d *layout.Drawing, cols int, geom term.Geom) (float64, int, error
 		return 0, 0, fmt.Errorf("%.0fx%.0f px; the ceiling is %d a side", w, h, MaxSide)
 	}
 	return zoom, rows, nil
-}
-
-// Fit paints a laid-out picture into a block `cols` wide, at the zoom
-// pixelZoom chose: the pixels, and the rows they stand on. face is the
-// theme's; paint.go says what it may name. The ceilings are Cut's, and a
-// block Cut chose is under every one of them, since the same drawing at the
-// same zoom paints and encodes the same bytes.
-func Fit(ctx context.Context, d *layout.Drawing, face string, cols int, geom term.Geom) ([]byte, int, error) {
-	zoom, rows, err := pixelZoom(d, cols, geom)
-	if err != nil {
-		return nil, 0, err
-	}
-	png, err := paintPNG(ctx, d, face, zoom, MaxPNG)
-	if err != nil {
-		return nil, 0, err
-	}
-	if len(png) > MaxPNG {
-		return nil, 0, fmt.Errorf("%d bytes of PNG; the ceiling is %d", len(png), MaxPNG)
-	}
-	return png, rows, nil
-}
-
-// ImageID names a picture by hashing its cut: derived, never minted. The
-// low byte rides in the placeholder's 256-colour foreground and the high
-// byte in a third diacritic, and it stays in that form.
-//
-// Two measurements of the same wire, both true on their day. On Claude
-// Code 2.1.257 a truecolor foreground was quantised outright:
-// 38;2;253;151;31 came back as 38;5;215, which would have mangled a 24-bit
-// id. Measured again on the rig 2026-09-06, on 2.1.261 and three ways: a
-// 24-bit foreground arrives exact outside a tmux pane and snapped to the
-// xterm-256 cube inside one; tmux is not what snaps it, since a raw printf
-// into that pane arrives exact and pipe-pane shows CC already writing 38;5
-// into the pane; and the trigger is $TMUX rather than the terminal's name,
-// since TERM=tmux-256color with no tmux around it arrives exact.
-// The pen a drawing is coloured in stands on that second reading, because
-// a line one step off is still that line. An id has no such room: one
-// wrong step is
-// a picture that never comes back. So the id keeps the 256-colour form,
-// which is the one that crossed this wire on every version measured and in
-// a pane besides. Zero is "no image" in the low byte, so it is skipped.
-//
-// The high byte is never zero either. An id under 256 is where Claude
-// Code's own Image elements are numbered from — read from the 2.1.283
-// binary, which says "every 8-bit image id is in use" when it runs out —
-// and a picture of ours in that range is one of its pictures the next time
-// either is sent: the cells stay where they are and show the other image.
-func ImageID(src string, cols, rows int) uint32 {
-	h := fnv1a32(strconv.Itoa(cols) + "x" + strconv.Itoa(rows) + "\x00" + src)
-	lo := 1 + h%255
-	hi := 1 + (h>>8)%255
-	return hi<<24 | lo
-}
-
-// ThemeSig names a theme, for the ledger to compare.
-func ThemeSig(th *theme.Theme) string {
-	return strconv.FormatUint(uint64(fnv1a32(th.Source)), 16)
-}
-
-// PlaceholderRows is the block of cells that shows the picture: every
-// cell names its image by colour and its row and column by diacritic, so
-// the block survives being re-wrapped, copied, or scrolled as text. The
-// column mark is written on every cell rather than inferred from the one
-// before it, because CC re-wraps what a hook returns and a cell that lost
-// its neighbour would otherwise lose its place too.
-func PlaceholderRows(id uint32, cols, rows int) []string {
-	lo, hi := id&0xff, (id>>24)&0xff
-	out := make([]string, 0, rows)
-	for r := 0; r < rows; r++ {
-		var b strings.Builder
-		b.WriteString("\x1b[38;5;" + strconv.Itoa(int(lo)) + "m")
-		for c := 0; c < cols; c++ {
-			b.WriteRune(PlaceholderRune)
-			b.WriteRune(rowColumnDiacritics[r])
-			b.WriteRune(rowColumnDiacritics[c])
-			if hi > 0 {
-				b.WriteRune(rowColumnDiacritics[hi])
-			}
-		}
-		b.WriteString("\x1b[39m")
-		out = append(out, b.String())
-	}
-	return out
 }

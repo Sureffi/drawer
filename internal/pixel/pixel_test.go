@@ -30,54 +30,6 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// The hook wire quantises a truecolor foreground, so a picture's id rides
-// in a 256-colour index and a third diacritic. The low byte is never zero
-// — zero is "no image" — and every cell names its row and column itself,
-// because CC re-wraps what a hook returns and a cell that lost its
-// neighbour must not lose its place.
-func TestPlaceholderRowsNameTheirImageOnEveryCell(t *testing.T) {
-	id := ImageID("digraph { a -> b }", 12, 3)
-	if id&0xff == 0 {
-		t.Fatal("image id has a zero low byte")
-	}
-	rows := PlaceholderRows(id, 12, 3)
-	if len(rows) != 3 {
-		t.Fatalf("%d rows for a 3-row block", len(rows))
-	}
-	for r, row := range rows {
-		if !strings.HasPrefix(row, "\x1b[38;5;") {
-			t.Fatalf("row %d does not open with a 256-colour foreground: %q", r, row)
-		}
-		plain := grid.StripSGR(row)
-		cells := strings.Count(plain, string(PlaceholderRune))
-		if cells != 12 {
-			t.Fatalf("row %d has %d placeholder cells, want 12", r, cells)
-		}
-		want := string(PlaceholderRune) + string(rowColumnDiacritics[r]) + string(rowColumnDiacritics[0])
-		if !strings.HasPrefix(plain, want) {
-			t.Fatalf("row %d does not start with row-then-column marks", r)
-		}
-		if grid.Cells(plain) != 12 {
-			t.Fatalf("row %d measures %d cells; the marks took columns", r, grid.Cells(plain))
-		}
-	}
-}
-
-// Claude Code numbers its own Image elements under 256, and a picture of
-// ours in that range is one of its pictures the next time either is sent.
-// The high byte keeps the two apart, so it is never zero.
-func TestImageIDsStayAboveClaudeCodesOwn(t *testing.T) {
-	for i := range 5000 {
-		id := ImageID(fmt.Sprintf("digraph { a -> n%d }", i), 40, 1+i%30)
-		if id < 1<<24 {
-			t.Fatalf("image id %#x is in the range Claude Code numbers its own from", id)
-		}
-		if id&0xff == 0 {
-			t.Fatalf("image id %#x has a zero low byte", id)
-		}
-	}
-}
-
 // ---------- reading a drawing ----------
 
 // inked reports whether a drawing list carries an op of that code in that
@@ -1006,7 +958,7 @@ func TestPixelCutFlipsTopDownBeforeSqueezing(t *testing.T) {
 	if zoom < 1 {
 		t.Errorf("flipped top-down and still squeezed: zoom %v", zoom)
 	}
-	_, p, zoom, err = cut(t.Context(), th, wide, len(rowColumnDiacritics), geom)
+	_, p, zoom, err = cut(t.Context(), th, wide, MaxCols, geom)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1112,12 +1064,9 @@ func TestPixelATallPictureIsDrawnSmaller(t *testing.T) {
 	if _, rows, err := pixelZoom(d, p.Cols+1, geom); err == nil {
 		t.Errorf("a column more is %d rows, still under the ceiling", rows)
 	}
-	if _, _, err := Fit(t.Context(), d, th.Face(), p.Cols+1, geom); err == nil {
-		t.Error("Fit painted a block over the row ceiling")
-	}
-	b2, rows, err := Fit(t.Context(), d, th.Face(), p.Cols, geom)
-	if err != nil || rows != p.Rows {
-		t.Fatalf("Fit at the cut's columns: %d rows, %v; the cut said %d", rows, err, p.Rows)
+	b2, err := paintPNG(t.Context(), d, th.Face(), zoom, MaxPNG)
+	if err != nil {
+		t.Fatal(err)
 	}
 	im, err := png.Decode(bytes.NewReader(b2))
 	if err != nil {
@@ -1129,8 +1078,7 @@ func TestPixelATallPictureIsDrawnSmaller(t *testing.T) {
 }
 
 // No picture is wider than MaxCols, however wide the window: 255 is
-// Claude Code's Image's bound, under the 297 columns the placeholders
-// could number.
+// Claude Code's Image's bound.
 func TestPixelAPictureIsAtMostMaxColsWide(t *testing.T) {
 	th := mustTheme(t, theme.ClaudeDOT())
 	geom := term.Geom{CellW: 10, CellH: 24}

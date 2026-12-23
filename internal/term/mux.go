@@ -244,22 +244,6 @@ func Levels() []Level {
 	return []Level{{Socket: TmuxSocket(), Pane: TmuxPane()}}
 }
 
-// Unanswered is why the walk behind Name had no answer from the server on
-// this socket, or nil where it had one or did not ask. pixel reads it
-// before it asks the same server about passthrough: against a tmux that
-// has stopped answering, the walk's question has already spent two
-// seconds of the hook's ten, and a second question was two more, before
-// any layout (measured, a law on a tmux that never exits: the first fence
-// done at 4.0 s).
-func Unanswered(socket string) error {
-	walked.Lock()
-	defer walked.Unlock()
-	if walked.key != muxKey() {
-		return nil
-	}
-	return walked.mute[socket]
-}
-
 // behindTmux names the terminal a pane is really in, walking outward one
 // tmux at a time: the client attached to this pane is asked for its pid
 // and its TERM, and where that client is itself inside a tmux the next

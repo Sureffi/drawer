@@ -9,12 +9,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/sureffi/drawer/internal/grid"
 	"github.com/sureffi/drawer/internal/pixel"
 	"github.com/sureffi/drawer/internal/term"
 )
@@ -42,40 +40,9 @@ func TestSpansReadTheEscapesTheWireWrites(t *testing.T) {
 	}
 }
 
-// Behind the wall the element is the display hook's box drawing, not
-// another one: row for row the same text, with the escapes read into
-// styles.
-func TestTheWallsElementIsTheDisplayHooksDrawing(t *testing.T) {
-	r := run{at: place{tty: true, mosh: true}, theme: &inForce{}}
-	src := "digraph { rankdir=LR; parse -> check [color=\"#f7768e\"]; check -> emit }"
-	el := r.element(t.Context(), src, 90)
-	if el.Kind != "text" || el.Notice {
-		t.Fatalf("a graph that fits came back as %q (notice %v)", el.Kind, el.Notice)
-	}
-	hook := r.drawBlock(t.Context(), src, 90)
-	rows := hook[1 : len(hook)-1]
-	if len(el.Lines) != len(rows) {
-		t.Fatalf("%d lines for %d rows", len(el.Lines), len(rows))
-	}
-	coloured := false
-	for i, line := range el.Lines {
-		var b strings.Builder
-		for _, s := range line {
-			b.WriteString(s.Text)
-			coloured = coloured || s.Color == "#f7768e"
-		}
-		if want := grid.StripSGR(rows[i]); b.String() != want {
-			t.Errorf("line %d is %q, the hook's row is %q", i, b.String(), want)
-		}
-	}
-	if !coloured {
-		t.Error("the edge the graph coloured lost its colour on the way")
-	}
-}
-
 // A picture that fails is a notice over its source here too, and it says
 // it is one: a reply cut off mid-fence gets its source back rather than a
-// reason, and only the hook can tell which rows those are. Behind the
+// reason, and only the module can tell which rows those are. Behind the
 // wall, a graph box drawing cannot hold is the same. Every row is an
 // array, the empty one too: the module maps over every row it is handed,
 // and a notice always carries the blank row between the reason and the
@@ -89,7 +56,7 @@ func TestAnElementNoticeSaysItIsOne(t *testing.T) {
 		{"a typo, where a picture goes", "digraph {\n  alpha -> \n}", place{tty: true}},
 		{"too wide for box drawing, behind the wall", "digraph { rankdir=LR; alpha -> \"a label far wider than thirty columns of window\" }", place{tty: true, tmux: true}},
 	} {
-		el := (run{at: c.at, theme: &inForce{}}).element(t.Context(), c.src, 30)
+		el := (run{at: c.at, theme: &inForce{}}).elementOf(t.Context(), "dot", c.src, 30)
 		if el.Kind != "text" || !el.Notice {
 			t.Fatalf("%s: came back as %q (notice %v)", c.name, el.Kind, el.Notice)
 		}
@@ -113,40 +80,10 @@ func TestAnElementNoticeSaysItIsOne(t *testing.T) {
 	}
 }
 
-// An indented fence is drawn as the display hook draws it: at the body's
-// width less the indent, which is a different cut from the one the same
-// fence gets at the margin.
-func TestAnIndentedFencesElementIsTheDisplayHooksDrawing(t *testing.T) {
-	outsideTmux(t)
-	t.Setenv("TERM", "xterm-256color")
-	standAt(t, place{tty: true})
-	// Laid out top-down, about sixty columns wide: whole at the margin,
-	// squeezed into the forty-four the indent leaves.
-	src := `digraph { rankdir=LR; node [label="a label of some fifty-five characters, give or take"]; a -> b -> c }`
-	const cols, indent = 80, 30
-	r, _ := pictureAt(t)
-	el := elementThroughMain(t, src, "-element", "-cols", "80", "-indent", "30")
-	if el.Kind != "image" {
-		t.Fatalf("a window came back as %q", el.Kind)
-	}
-	_, r.geom, _ = term.Size() // the door probed the window; the hook reads the same one
-	hook := r.drawBlock(t.Context(), src, hookWidth(cols)-indent)
-	margin := r.drawBlock(t.Context(), src, hookWidth(cols))
-	if hook == nil || slices.Equal(hook, margin) {
-		t.Fatalf("the fence draws the same at the margin and indented %d; the law reads nothing", indent)
-	}
-	rows := hook[1 : len(hook)-1]
-	if got := strings.Count(grid.StripSGR(rows[0]), string(pixel.PlaceholderRune)); el.Columns != got || el.Rows != len(rows) {
-		t.Errorf("the element is %dx%d cells, the hook's picture %dx%d", el.Columns, el.Rows, got, len(rows))
-	}
-}
-
 // A drawing the deadline overtakes is answered at the deadline: a layout
 // under way does not stop for a context, so the door does not wait for
 // it. The answer is late's, and the door's late is the notice that says
-// the layout ran out of time, over the source, as the display hook says
-// it: a fence on a module's screen is not bare source where the live turn
-// says why.
+// the layout ran out of time, over the source.
 func TestALateDrawingIsANotice(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -240,35 +177,7 @@ func TestTheElementFormIsClaudeCodesImageRule(t *testing.T) {
 		{"a job watched from a window", place{tty: true, bg: true, watch: term.ViewDirect}, formGlyphs},
 	} {
 		if got := elementForm(c.at); got != c.draws {
-			t.Errorf("%s: draws %s, want %s", c.name, got, c.draws)
-		}
-	}
-}
-
-// Every place the hook leaves a fence for the module, the module draws it
-// as a picture unless tmux or a viewer behind tmux, screen or mosh stands
-// in the way, and there as the glyphs: the forced job is the one place the
-// two rules meet. Where screen or mosh carries claude itself, the hook
-// draws the glyphs and leaves nothing.
-func TestWhatTheHookLeavesTheModuleDraws(t *testing.T) {
-	views := []term.View{term.ViewUnknown, term.ViewNobody, term.ViewDirect, term.ViewBehind}
-	for bits := 0; bits < 1<<6; bits++ {
-		for _, watch := range views {
-			at := place{tty: bits&1 != 0, tmux: bits&2 != 0, screen: bits&4 != 0, mosh: bits&8 != 0,
-				bg: bits&16 != 0, forced: bits&32 != 0, watch: watch}
-			if hookForm(at) != formModule {
-				continue
-			}
-			if at.screen || at.mosh {
-				t.Errorf("%+v: the hook leaves the fence where no picture can go", at)
-			}
-			want := formPicture
-			if at.tmux || watch == term.ViewBehind {
-				want = formGlyphs
-			}
-			if got := elementForm(at); got != want {
-				t.Errorf("%+v: the hook leaves the fence and the module draws %s, want %s", at, got, want)
-			}
+			t.Errorf("%s: draws %d, want %d", c.name, got, c.draws)
 		}
 	}
 }
@@ -279,7 +188,7 @@ func TestAnImageElementIsOneClaudeCodeTakes(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	r := run{geom: term.Geom{CellW: 10, CellH: 21}, theme: &inForce{}}
 	src := "digraph {\n  rankdir=LR;\n  wire -> grid -> paint\n}"
-	el := r.element(t.Context(), src, 300)
+	el := r.elementOf(t.Context(), "dot", src, 300)
 	if el.Kind != "image" {
 		t.Fatalf("a window with a cell size came back as %q", el.Kind)
 	}
@@ -303,7 +212,7 @@ func TestAnImageElementIsOneClaudeCodeTakes(t *testing.T) {
 		chain.WriteString("n" + strconv.Itoa(i-1) + " -> n" + strconv.Itoa(i) + "; ")
 	}
 	chain.WriteString("}")
-	el = (run{theme: &inForce{}}).element(t.Context(), chain.String(), 94)
+	el = (run{theme: &inForce{}}).elementOf(t.Context(), "dot", chain.String(), 94)
 	if el.Kind != "image" {
 		t.Fatalf("a 61-node chain came back as %q", el.Kind)
 	}
@@ -322,7 +231,7 @@ func TestAnImageElementIsOneClaudeCodeTakes(t *testing.T) {
 func TestAnElementNeedsNoCellSize(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	src := "digraph { a -> b }"
-	el := (run{theme: &inForce{}}).element(t.Context(), src, 80)
+	el := (run{theme: &inForce{}}).elementOf(t.Context(), "dot", src, 80)
 	if el.Kind != "image" {
 		t.Fatalf("a window that named no cell size came back as %q", el.Kind)
 	}
@@ -338,7 +247,7 @@ func TestAnElementNeedsNoCellSize(t *testing.T) {
 		t.Errorf("the picture is %d px across %d columns; cut for the assumed cell it is %d", w, el.Columns, el.Columns*pixel.AssumedCell.CellW)
 	}
 	under := run{at: place{tty: true, tmux: true, forced: true}, theme: &inForce{}}
-	if el := under.element(t.Context(), src, 80); el.Kind != "text" {
+	if el := under.elementOf(t.Context(), "dot", src, 80); el.Kind != "text" {
 		t.Errorf("a forced tmux came back as %q; Claude Code's Image there is a blank box", el.Kind)
 	}
 }
@@ -372,7 +281,7 @@ func TestNoControlCharacterReachesAnElement(t *testing.T) {
 		{"drawing", 80, false},
 		{"notice", 30, true},
 	} {
-		el := r.element(t.Context(), src, c.width)
+		el := r.elementOf(t.Context(), "dot", src, c.width)
 		if el.Kind != "text" || el.Notice != c.notice {
 			t.Fatalf("%s: came back as %q (notice %v)", c.name, el.Kind, el.Notice)
 		}

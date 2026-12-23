@@ -1,12 +1,11 @@
 // theme.go — the theme this run draws in.
 //
 // Deriving Claude Code's theme reads its settings and opens graphviz, so it
-// is not done until a picture actually asks: most deltas are prose and draw
-// nothing, and a hook is one process per delta. -theme fills this in up
+// is not done until a picture actually asks. -theme fills this in up
 // front instead, because a file that will not parse is an answer everywhere
-// but the hook.
+// but in a reply.
 //
-// One process per delta and one goroutine in it, so the memo is a nil check
+// One process per fence and one goroutine in it, so the memo is a nil check
 // and not a sync.Once.
 
 package drawer
@@ -27,7 +26,7 @@ type inForce struct {
 	// wrong colours is asking which theme this was.
 	file string
 	// readErr is why that file did not read, on the doors that carry on
-	// without it: the hook, which has a session to open, and -doctor, which
+	// without it: a reply's, which has a fence to draw, and -doctor, which
 	// is asked exactly when something is wrong.
 	readErr error
 	// deriveErr is why Claude Code's theme would not derive. get has already

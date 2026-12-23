@@ -5,5 +5,5 @@
   "author": { "name": "Sureffi", "email": "sureffi@proton.me" },
   "repository": "https://github.com/sureffi/drawer",
   "license": "MIT",
-  "keywords": ["graphviz", "dot", "svg", "diagram", "hook", "MessageDisplay"]
+  "keywords": ["graphviz", "dot", "svg", "diagram", "mod"]
 }

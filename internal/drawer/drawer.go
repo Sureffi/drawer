@@ -29,21 +29,13 @@ import (
 	"github.com/sureffi/drawer/internal/theme"
 )
 
-// layoutTimeout is how long one process may spend at graphviz's door. A
-// hook is one process per delta and a delta is on screen in milliseconds,
-// so ten seconds is not a budget anybody draws inside — it is the bound on
-// a wasm that has stopped answering, and on a tmux that has. A layout
-// already under way runs to its end whatever this says: the context is
-// spent at graphviz's door, at tmux's, and at the painter's, and nowhere
-// deeper — the painter reads it before it starts and then paints to the
-// end, bounding what it reads off the box by size rather than by a clock —
-// so what the deadline buys is that the next door does not open —
-// Fit's second orientation, Cut's, a repaint of a fence already drawn — and
-// that is the difference between late and never. A door that refuses
-// returns an error like any other, and the fence shows its source under a
-// notice, which is the same fail-open path a typo takes. The -element door
-// alone does not wait for a late layout: it answers that notice at the
-// deadline and the process ends under it (answerBy).
+// layoutTimeout is how long one process may spend at graphviz's door: the
+// bound on a wasm that has stopped answering, and on a tmux that has. A
+// layout already under way runs to its end whatever this says: the context
+// is read at graphviz's door, at tmux's and at the painter's, and nowhere
+// deeper, so what the deadline buys is that the next door does not open.
+// The -element door does not wait for a late layout: it answers the notice
+// at the deadline and the process ends under it (answerBy).
 const layoutTimeout = 10 * time.Second
 
 // Main is the binary. The flag set is named for the binary and exits on a
@@ -51,23 +43,20 @@ const layoutTimeout = 10 * time.Second
 // printed.
 func Main(args []string) int {
 	fs := flag.NewFlagSet(os.Args[0], flag.ExitOnError)
-	// Two flags default from the environment, because that is how a
-	// setting reaches a hook: DRAWER_THEME and DRAWER_TEE, set for claude in
-	// settings.json's `env` or the shell.
-	hook := fs.Bool("hook", false, "act as a CC MessageDisplay hook: payload on stdin, replacement on stdout")
+	// The theme defaults from the environment, because that is how a setting
+	// reaches a plugin: DRAWER_THEME, set for claude in settings.json's `env`
+	// or the shell.
 	elementDoor := fs.Bool("element", false, "act as the hooks module's drawer: one fence's source on stdin, its drawing on stdout as one JSON element (with -cols, -indent and -tag)")
 	tag := fs.String("tag", "dot", "with -element: the fence's language, dot or svg")
 	rail := fs.Bool("rail", false, "print the paint of a list's rail — the theme's user-message background — and exit")
 	listDoor := fs.Bool("list", false, "act as the hooks module's list drawer: one list block on stdin, its rows on stdout as one JSON element (with -cols and -indent)")
 	cols := fs.Int("cols", 0, "with -element: the screen's width in cells, as ui.render reports it (0 reads the window)")
-	indent := fs.Int("indent", 0, "with -element: the columns the fence is indented by; the drawing is that much narrower, as the display hook draws it")
-	contextLine := fs.Bool("context", false, "print what a model should know about this hook, as a SessionStart hook hands it, and exit")
-	hooktee := fs.String("hooktee", os.Getenv("DRAWER_TEE"), "as -hook: append every payload here, one JSON object per line, a fixture for -deltas (DRAWER_TEE)")
+	indent := fs.Int("indent", 0, "with -element: the columns the fence is indented by; the drawing is that much narrower")
+	contextLine := fs.Bool("context", false, "print what a model should know about drawer, as a SessionStart hook hands it, and exit")
 	dotPath := fs.String("dot", "", "with -png: the DOT file to draw")
 	svgPath := fs.String("svg", "", "with -png: the SVG file to draw")
-	deltaDump := fs.String("deltas", "", "replay a recorded MessageDisplay delta stream through the hook; nonzero if it damaged the message")
-	width := fs.Int("width", 100, "the window's width in cells, for -png and -deltas")
-	pngOut := fs.String("png", "", "with -dot or -svg: write the picture here, as the hook would draw it")
+	width := fs.Int("width", 100, "the window's width in cells, for -png")
+	pngOut := fs.String("png", "", "with -dot or -svg: write the picture here, as a reply would show it")
 	cell := fs.String("cell", "10x24", "with -png: a terminal cell in pixels, WxH")
 	themePath := fs.String("theme", os.Getenv("DRAWER_THEME"), "a theme file: DOT graph/node/edge defaults for a picture (DRAWER_THEME; default: Claude Code's own theme)")
 	showTheme := fs.Bool("show-theme", false, "print the theme in force as DOT and exit: Claude Code's, or the file given with -theme")
@@ -80,11 +69,11 @@ func Main(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), layoutTimeout)
 	defer cancel()
 
-	// A theme the hook cannot read is the built-in one: the picture draws,
-	// and the session opens. -doctor stands with the hook there, because it
+	// A theme a reply cannot read is the built-in one: the picture draws,
+	// and the session opens. -doctor stands with it there, because it
 	// is asked precisely when something is wrong and its own theme line is
 	// where the reason belongs — exiting first would leave the reader with
-	// none of the other facts. Everywhere else — -dot, -png, -deltas —
+	// none of the other facts. Everywhere else — -dot, -png —
 	// a bad theme is an answer.
 	var th *theme.Theme
 	file, readErr := "", error(nil)
@@ -100,7 +89,7 @@ func Main(args []string) int {
 		file = *themePath
 		loaded, err := theme.Load(ctx, *themePath)
 		if err != nil {
-			if !*hook && !*elementDoor && !*contextLine && !*doctor {
+			if !*elementDoor && !*contextLine && !*doctor {
 				fmt.Fprintln(os.Stderr, "drawer: theme:", err)
 				return 1
 			}
@@ -138,7 +127,7 @@ func Main(args []string) int {
 		return runList(ctx, *cols, *indent, listInks(th))
 	}
 
-	r := newRun(ctx, *hooktee, inf)
+	r := newRun(ctx, inf)
 
 	switch {
 	case *doctor:
@@ -152,10 +141,6 @@ func Main(args []string) int {
 			tag, path = "svg", *svgPath
 		}
 		return r.runFilePNG(ctx, tag, path, *pngOut, *width, term.Geom{CellW: cw, CellH: ch})
-	case *deltaDump != "":
-		return r.runDeltas(ctx, *deltaDump, *width)
-	case *hook:
-		return r.runHook(ctx)
 	case *elementDoor:
 		switch *tag {
 		case "dot", "svg":

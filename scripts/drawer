@@ -4,7 +4,6 @@
 #   drawer session    SessionStart: find this version's binary or put one
 #                     in place, then print what a model should know —
 #                     stdout of this event goes into the model's context.
-#   drawer hook       MessageDisplay: the payload on stdin, the drawing out.
 #   drawer element N [I [TAG]]
 #                     the hooks module's ui.render: one fence's source on
 #                     stdin, its drawing out as JSON, for a screen N
@@ -169,10 +168,6 @@ session)
 	ln -sfn "$bin" "$data/drawer"
 	exec "$bin" -context
 	;;
-hook)
-	bin=$(own "$data") || { echo '{}'; exit 0; }
-	exec "$bin" -hook
-	;;
 element | list | rail)
 	if [ "$mode" = rail ]; then
 		args=-rail
@@ -207,7 +202,7 @@ element | list | rail)
 	exit 1
 	;;
 *)
-	echo "usage: drawer session|hook|element COLUMNS [INDENT [TAG]]|list COLUMNS [INDENT]|rail" >&2
+	echo "usage: drawer session|element COLUMNS [INDENT [TAG]]|list COLUMNS [INDENT]|rail" >&2
 	exit 2
 	;;
 esac

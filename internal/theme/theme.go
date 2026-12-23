@@ -1,7 +1,7 @@
 // theme.go — the look of a picture, written in DOT.
 //
 // A theme is the defaults a graph would declare for itself — `graph [...]`,
-// `node [...]`, `edge [...]` — declared once for every graph the hook draws.
+// `node [...]`, `edge [...]` — declared once for every graph drawer draws.
 // It is DOT because the thing being themed is DOT: there is no second
 // language to learn, graphviz's own parser reads it, and a value means in a
 // theme exactly what it means in a graph.
@@ -72,7 +72,7 @@ func ClaudeDOT() string {
 // of the older ~/.claude.json where the newer file has none, is a stock
 // name or custom:NAME, and ~/.claude/themes/NAME.json says which stock
 // palette a custom theme stands on and which colours it overrides. Anything
-// the hook cannot read is dark, auto included: auto is the ground Claude
+// drawer cannot read is dark, auto included: auto is the ground Claude
 // Code found by asking the terminal, which a hook cannot ask.
 func claudeSetting() (string, map[string]any) {
 	name := ""
@@ -116,11 +116,6 @@ func UserMessageBackground() string { return claudePalette()["userMessageBackgro
 // Subtle is the theme's quiet stroke: what Claude Code draws structure
 // nobody coloured in. The -list door's rail hairlines are painted in it.
 func Subtle() string { return claudePalette()["subtle"] }
-
-// Suggestion is the colour Claude Code draws a Text named suggestion in:
-// the -list door's inline code where the theme file names none. The
-// display hook writes it as the hex where the module names it.
-func Suggestion() string { return claudePalette()["suggestion"] }
 
 // claudePalette is that palette with the overrides laid over it. An
 // override is taken as #rrggbb, #rgb or rgb(r,g,b); one in any other form —

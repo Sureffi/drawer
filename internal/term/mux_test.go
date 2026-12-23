@@ -6,8 +6,6 @@ package term
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -604,36 +602,5 @@ func TestTheListeningSocketIsReadFromProc(t *testing.T) {
 	defer l.Close()
 	if got := listening(os.Getpid()); got != path {
 		t.Errorf("the socket this process listens on read as %q, want %q", got, path)
-	}
-}
-
-// A tmux that never answers the walk's question is remembered as one, for
-// whatever asks the same server next in this process; one that answered
-// with an error answered, and is asked again by whoever needs its words.
-func TestATmuxThatDidNotAnswerIsRemembered(t *testing.T) {
-	t.Setenv("TMUX", "/s,1,0")
-	t.Setenv("TMUX_PANE", "%0")
-	for _, c := range []struct {
-		name string
-		err  error
-		mute bool
-	}{
-		{"no answer in time", fmt.Errorf("no answer in 2s: %w", context.DeadlineExceeded), true},
-		{"an answer that is an error", errors.New("exit status 1"), false},
-		{"an answer", nil, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			was := askTmux
-			askTmux = func(context.Context, string, ...string) (string, error) { return "", c.err }
-			t.Cleanup(func() { askTmux = was })
-			noClients(t)
-			Name(t.Context())
-			if got := Unanswered("/s"); (got != nil) != c.mute {
-				t.Fatalf("Unanswered = %v, want mute %v", got, c.mute)
-			}
-			if got := Unanswered("/elsewhere"); got != nil {
-				t.Errorf("a server nobody asked is remembered as mute: %v", got)
-			}
-		})
 	}
 }

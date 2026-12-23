@@ -87,7 +87,7 @@ func runList(_ context.Context, cols, indent int, pen inks) int {
 		json.NewEncoder(os.Stdout).Encode(element{Kind: "none"})
 		return 0
 	}
-	width := hookWidth(cols) - max(indent, 0)
+	width := bodyWidth(cols) - max(indent, 0)
 	if width <= 8 {
 		width = 100
 	}

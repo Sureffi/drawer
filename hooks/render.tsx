@@ -3,24 +3,18 @@
 // vertical at each level's marker column, so a wrapped item's lines say
 // which marker they hang from.
 //
-// The MessageDisplay hook is asked about the live turn of the main thread
-// and nothing else. A fork's view, a subagent's, a transcript replayed by
-// --resume and a background job reattached are drawn from the transcript,
-// and no display hook is asked about them — measured on 2.1.283, each of
-// them showed the fence as source. ui.render is asked about every
-// assistant text block on every one of those screens.
+// ui.render is asked twice about a reply. As it streams, about each
+// top-level fence, at its opening line and at its close (CodeBlock): the
+// fence is held while it is open and is a picture from its close, the reply
+// still streaming under it. Once the message is complete, and again at each
+// width, about the whole block (AssistantMessage), which is where a list
+// and a fence inside an item are drawn; both stream as Claude Code's own.
+// Measured 2026-12-23 on CC 2.1.349, 2.1.353 and 2.1.356.
 //
-// On the main thread the display hook draws the live turn as it streams,
-// a fence at its close (drawer's hookForm). ui.render is not asked about a
-// message while it streams, only once it is complete and again at each
-// width (measured 2026-10-18, CC 2.1.302), and the text it is handed then
-// is the display hook's drawing, not the fence. Outside tmux this module
-// keeps the turn's text off the stream (turn.step) and draws each of the
-// hook's blocks again from its fence's source, at every width (restore);
-// behind tmux, or with no source kept, the hook's drawing stands. In a
-// background job forced to draw Images the display hook draws nothing and
-// hands every delta on as it arrived, and this hook draws the fences it
-// finds. Either way one of the two draws a fence and the other passes it.
+// Until 0.9.0 a MessageDisplay hook drew the live turn as text with escapes
+// in it. Claude Code shows an escape in a hook's text as ␛, in prose and in
+// every kind of block (measured 2.1.349 and 2.1.356), so nothing here
+// writes one.
 //
 // A block with a graph in it is cut at its fences. The prose between them
 // is Claude Code's own drawing (next, with the text cut to that stretch);
@@ -30,28 +24,20 @@
 // (drawer's elementForm); and Text rows of a notice over the source where
 // the picture fails. Anything that fails here leaves the block to Claude
 // Code as it arrived.
-//
-// Function hooks are early access. A build that does not load hooks
-// modules runs the command hooks in hooks.json alone, and there they are
-// the whole plugin.
 
 import type { Elements, EngineInterface, Register, RenderChildren } from 'claude-code'
 
-// The fence rules are internal/fence's, for a block that has arrived
-// whole: a run of three or more backticks or tildes at the start of a
+// The fence rules, for a block that has arrived whole: a run of three or more backticks or tildes at the start of a
 // line, closed by a run of the same character at least as long with
 // nothing else on the line. A fence labelled dot or graphviz is a graph's;
 // an unlabelled one is when its first line opens a graph; one labelled
 // svg is an SVG picture; any other is somebody else's, and a ```dot
 // quoted inside it is text.
 //
-// They are Go's character for character. A space is unicode.IsSpace's,
-// which strings.TrimSpace and strings.Fields cut at, and not JavaScript's
-// \s or trim(): U+0085 is one, U+FEFF is not. RE2's . is anything but a
-// newline, and its \s and \b are ASCII; its (?i) folds by Unicode's simple
-// folding, so ſ is an s, which /iu does too, in a class as well: the word
-// boundary after graph is read apart, without the flag. strings.ToLower
-// makes İ an i.
+// A space here is Unicode's, and not JavaScript's \s or trim(): U+0085 is
+// one, U+FEFF is not. The graph keyword folds case by Unicode's simple
+// folding, so ſ is an s, which /iu does, in a class as well: the word
+// boundary after graph is read apart, without the flag.
 const space = '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'
 const edgeSpace = new RegExp(`^[${space}]+|[${space}]+$`, 'g')
 const spaces = new RegExp(`[${space}]+`)
@@ -84,8 +70,7 @@ function closes(f: Opener, line: string) {
   return t.length >= f.run.length && [...t].every((c) => c === f.run[0])
 }
 
-// columnsOf is an indent's width as the display hook measures it,
-// grid.Cells: a space is a column and a tab is none.
+// columnsOf is an indent's width: a space is a column and a tab is none.
 function columnsOf(indent: string) {
   return [...indent].filter((c) => c === ' ').length
 }
@@ -93,7 +78,7 @@ function columnsOf(indent: string) {
 // A stretch of a block: prose, or a picture's fence with its source cut
 // out and the language it is in (drawer's Opener.Tag).
 type Tag = 'dot' | 'svg'
-type Part = { raw: string; src?: string; tag?: Tag; indent?: number; closed?: boolean; list?: string[] }
+type Part = { raw: string; src?: string; tag?: Tag; indent?: number; closed?: boolean }
 
 function tagOf(info: string): Tag {
   return info === 'svg' ? 'svg' : 'dot'
@@ -316,14 +301,14 @@ const railAsked = new Map<string, Promise<string>>()
 function railOnce($: EngineInterface, theme: string) {
   let p = railAsked.get(theme)
   if (p === undefined) {
-    const asked: Promise<string> = (async () => {
+    const asked = (async () => {
       try {
         const { exitCode, stdout } = await $.process.run([`${$.plugin.root}/scripts/drawer`, 'rail'], { timeoutMs: runMs })
         const hex = stdout.trim()
         if (exitCode === 0 && /^#[0-9a-fA-F]{6}$/.test(hex)) return hex
-        if (exitCode === 1 && railAsked.get(theme) === asked) railAsked.delete(theme)
+        if (exitCode === 1 && railAsked.get(theme) === p) railAsked.delete(theme)
       } catch {
-        if (railAsked.get(theme) === asked) railAsked.delete(theme)
+        if (railAsked.get(theme) === p) railAsked.delete(theme)
       }
       return railHex(theme)
     })()
@@ -469,7 +454,7 @@ async function bulletOf($: EngineInterface) {
   return bullet
 }
 
-// picture is one drawing, standing where the display hook's would: at the
+// picture is one drawing, standing at the
 // text's own column, in the fence's indent, a row clear of the prose above.
 function picture(ui: Elements['terminal'], el: Exclude<Drawing, { kind: 'none' }>, indent: number, top: number) {
   const { Box, Text, Image } = ui
@@ -499,12 +484,9 @@ function picture(ui: Elements['terminal'], el: Exclude<Drawing, { kind: 'none' }
   )
 }
 
-// live is the main thread outside tmux: there the display hook's picture
-// of the live turn is drawn again here, from the source kept off the
-// stream, at every width. Behind tmux the hook's picture goes down the
-// tmux wire and this module's would be box drawing, so the hook's stands;
-// in a background job the turn is the module's own or the hook's as
-// hookForm says. Read once off claude's environment.
+// live is the main thread outside tmux and outside a background job, where
+// a drawing is asked for ahead of the render that needs it (warm). Read
+// once off claude's environment.
 let live: boolean | undefined
 
 async function liveOf($: EngineInterface) {
@@ -582,102 +564,6 @@ async function warm($: EngineInterface, key: string, text: string, done: boolean
   for (const a of fresh) void drawOnce($, a.src, cols, a.indent, theme, a.door, a.tag)
 }
 
-// restore cuts a block the display hook drew back into the stretches split
-// would have cut from its source: the prose as shown, each of the hook's
-// drawn blocks a part carrying its fence's source, kept from the stream,
-// with the drawing as its raw, so a picture that does not draw here leaves
-// the hook's standing. It answers the parts of the newest kept block the
-// shown text is the drawing of, and null where none is.
-function restore(shown: string): Part[] | null {
-  if (!shown.includes('```text')) return null
-  for (const turn of [...kept.values()].reverse()) {
-    for (const source of [...turn.values()].reverse()) {
-      const parts = drawingOf(source, shown)
-      if (parts !== null) return parts
-    }
-  }
-  return null
-}
-
-// drawingOf matches the shown text to a source block, line by line: every
-// stretch of prose as it streamed; every fence of a picture's either as it
-// streamed, the hook having left it, or as one ```text block in its place,
-// the hook's drawing (drawer's fenced, indented as the fence was); and
-// every list either as it streamed or as one ```text block at the margin,
-// the hook's rows (drawer's liststream.go), cut as cutLists cuts it. The
-// shown text may stop short of the source, its last line partway or a
-// list's block not yet closed, as the display hook's text stands before
-// its last delta; a fence the reply never closed may leave lines after the
-// drawing, given back as prose.
-function drawingOf(source: string, shown: string): Part[] | null {
-  const theirs = split(ends(source))
-  const lines = ends(shown).split('\n')
-  const parts: Part[] = []
-  let r = 0
-  let drew = false
-  // block is the last line of the hook's ```text block at r, standing in
-  // that many columns, or -1 where none stands there.
-  const block = (indent: number) => {
-    const f = openerOf(lines[r] ?? '')
-    if (f === null || f.info !== 'text' || columnsOf(f.indent) !== indent) return -1
-    let j = r + 1
-    while (j < lines.length && !closes(f, lines[j] ?? '')) j++
-    return Math.min(j, lines.length - 1)
-  }
-  // asShown takes a stretch's lines as they stand at r: whole, or cut short
-  // where the shown text ends; null where it differs.
-  const asShown = (raw: string[]): { raw: string; whole: boolean } | null => {
-    const n = Math.min(raw.length, lines.length - r)
-    for (let i = 0; i < n; i++) {
-      const want = (raw[i] ?? '').trimEnd()
-      const got = (lines[r + i] ?? '').trimEnd()
-      if (got !== want && !(r + i === lines.length - 1 && want.startsWith(got))) return null
-    }
-    const whole = n === raw.length && (lines[r + n - 1] ?? '').trimEnd() === (raw[n - 1] ?? '').trimEnd()
-    const got = { raw: lines.slice(r, r + n).join('\n'), whole }
-    r += n
-    return got
-  }
-  for (const p of theirs) {
-    if (r === lines.length) break
-    if (p.src !== undefined) {
-      const j = block(p.indent ?? 0)
-      if (j >= 0) {
-        parts.push({ raw: lines.slice(r, j + 1).join('\n'), src: p.src, tag: p.tag, indent: p.indent, closed: true })
-        r = j + 1
-        drew = true
-        continue
-      }
-      const got = asShown(p.raw.split('\n'))
-      if (got === null) return null
-      parts.push(got.whole ? { ...p, raw: got.raw } : { raw: got.raw })
-      continue
-    }
-    for (const piece of cutListsSafe(p.raw)) {
-      if (r === lines.length) break
-      if ('list' in piece) {
-        const j = block(0)
-        if (j >= 0) {
-          parts.push({ raw: lines.slice(r, j + 1).join('\n'), list: piece.list })
-          r = j + 1
-          drew = true
-          continue
-        }
-      }
-      const got = asShown('list' in piece ? piece.list : piece.prose.split('\n'))
-      if (got === null) return null
-      parts.push({ raw: got.raw })
-    }
-  }
-  if (r < lines.length) {
-    const last = theirs[theirs.length - 1]
-    const rest = lines.slice(r)
-    if (!(last?.src !== undefined && last.closed === false) && rest.some((l) => l.trim() !== '')) return null
-    parts.push({ raw: rest.join('\n') })
-  }
-  return drew ? parts : null
-}
-
 export const register: Register = (on) => {
   on('turn.step', async function* ($, e, next) {
     const keep = e.agentId === undefined && (await liveOf($))
@@ -688,7 +574,7 @@ export const register: Register = (on) => {
           const whole = keepText(e.turnId, e.index, c.index, c.text)
           if (/[`~\n]/.test(c.text)) warm($, `${e.turnId}\u0000${e.index}\u0000${c.index}`, whole, false).catch(() => {})
         } catch {
-          // a turn not kept is a turn the hook's drawing stands for
+          // a turn not kept is drawn when its render asks
         }
       }
       yield c
@@ -706,12 +592,29 @@ export const register: Register = (on) => {
     return next(e)
   })
 
+  // A fence in the reply as it streams: held from its opening line, drawn at
+  // its close. An unlabelled one is known for a graph only by its source, so
+  // it streams as it is until then.
+  on('ui.render', { component: 'CodeBlock' }, async ($, e, next) => {
+    if (e.surface !== 'terminal') return next(e)
+    const { language, source, isClosed } = e.props
+    const named = language === 'dot' || language === 'graphviz' || language === 'svg'
+    const ui = $.ui.resolve(e)
+    if (!isClosed) return named ? <ui.Box /> : next(e)
+    const first = source.split('\n').find((l) => trimSpace(l) !== '') ?? ''
+    if (!named && !(language === '' && graphStart(trimSpace(first)))) return next(e)
+    const cols = e.viewport?.columns ?? lastColumns
+    const theme = String((await $.settings.read()).theme ?? '')
+    const el = await drawOnce($, source.replace(/\n$/, ''), cols, 0, theme, 'element', tagOf(language))
+    return el.kind === 'none' ? next(e) : picture(ui, el, 0, 0)
+  })
+
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
     if (e.viewport) lastColumns = e.viewport.columns
     const text = e.props.text
     if (!text.includes('```') && !text.includes('~~~') && !anyMarker.test(text)) return next(e)
-    const parts = ((await liveOf($)) && restore(text)) || split(text)
+    const parts = split(text)
 
     const cols = e.viewport?.columns ?? 0
     const theme = String((await $.settings.read()).theme ?? '')
@@ -725,10 +628,6 @@ export const register: Register = (on) => {
     const blocks: ({ prose: string; el?: undefined } | { el: Exclude<Drawing, { kind: 'none' }>; indent: number })[] = []
     let prose: string[] = []
     parts.forEach((p, i) => {
-      if (p.list !== undefined) {
-        prose.push(p.list.join('\n'))
-        return
-      }
       const el = els[i]
       if (!el || el.kind === 'none' || (el.notice && !p.closed)) {
         prose.push(p.raw)

@@ -33,15 +33,3 @@ func TestAnSVGIsCutToItsType(t *testing.T) {
 		t.Errorf("a broken SVG said %v", err)
 	}
 }
-
-// The same text as an svg and as a graph is two pictures, and a graph's
-// id is what it always was.
-func TestAPicturesIDNamesItsLanguage(t *testing.T) {
-	g := Picture{Src: "x", Cols: 4, Rows: 2}
-	if g.ID() != ImageID("x", 4, 2) {
-		t.Error("a graph's id moved")
-	}
-	if (Picture{Src: "x", Cols: 4, Rows: 2, Tag: TagSVG}).ID() == g.ID() {
-		t.Error("two languages share a name")
-	}
-}

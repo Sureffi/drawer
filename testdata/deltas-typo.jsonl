@@ -1,3 +1,0 @@
-{"delta": "Here it is:\n\n```dot\ndigraph {\n  a -> b\n", "final": false, "message_id": "deltas-typo.jsonl", "index": 0}
-{"delta": "  b -> \n}\n", "final": false, "message_id": "deltas-typo.jsonl", "index": 1}
-{"delta": "```\n\nThat is the flow.\n", "final": true, "message_id": "deltas-typo.jsonl", "index": 2}
